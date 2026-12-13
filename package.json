@@ -1,0 +1,27 @@
+{
+  "name": "pi-plugins",
+  "version": "0.1.0",
+  "description": "个人 Pi (pi-coding-agent) 原生扩展、Skills 与快捷指令模板仓库",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-coding-agent",
+    "extensions",
+    "skills",
+    "prompts"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Tracermain88/pi-plugins.git"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "pi": {
+    "extensions": ["./extensions"],
+    "skills": ["./skills"],
+    "prompts": ["./prompts"]
+  }
+}

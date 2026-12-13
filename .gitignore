@@ -1,0 +1,27 @@
+# 依赖与构建产物
+node_modules/
+dist/
+build/
+tmp/
+*.log
+
+# 严禁提交密钥、环境变量与个人本地配置文件（公开库安全防线）
+.env
+.env.*
+*.key
+*.pem
+*.secret
+*-secret.*
+*-config.json
+auth.json
+models.json
+mcp.json
+settings.json
+secrets/
+
+# 系统与编辑器杂项
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
