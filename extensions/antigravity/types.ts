@@ -135,6 +135,8 @@ export interface AgyAccount {
   createdAt: number;
   updatedAt: number;
   lastUsedAt?: number;
+  /** 最近一次成功登录时间（用于凭据变更后驱逐旧常驻连接） */
+  lastLoginAt?: number;
   /** 最近一次失败摘要（已脱敏） */
   lastError?: string;
   lastFailureKind?: AgyFailureKind;

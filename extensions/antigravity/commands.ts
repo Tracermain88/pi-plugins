@@ -19,6 +19,7 @@ import {
   splitCommandArgs,
 } from "./command-helpers";
 import { handlePoolCommand } from "./command-pool";
+import { syncRuntimeFromDisk } from "./provider-runtime";
 import type { AgyAccount } from "./types";
 
 export { splitCommandArgs } from "./command-helpers";
@@ -29,6 +30,7 @@ export async function handleAgyCommand(
   ctx: ExtensionCommandContext,
   runtime: AntigravityRuntime,
 ): Promise<void> {
+  syncRuntimeFromDisk(runtime);
   const tokens = splitCommandArgs(args ?? "");
   const sub = (tokens[0] ?? "status").toLowerCase();
   const notify = (message: string, type: "info" | "warning" | "error" = "info") => {

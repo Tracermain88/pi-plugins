@@ -4,9 +4,12 @@
 
 import type { spawn } from "node:child_process";
 import type { AgyTransportHandle } from "./replay-store";
+import type { AgyAccount, AgyRuntimeConfig } from "./types";
 import { AcpConnection } from "./acp-connection";
 import {
+  buildAccountCredentialFingerprint,
   buildAcpPoolKey,
+  resolveEffectiveProxyUrl,
   type AcpClientPoolOptions,
   type AcpPoolKeyOptions,
   type AcpPromptOptions,
@@ -15,7 +18,9 @@ import {
 import { startAcpPrompt } from "./acp-prompt-runner";
 
 export {
+  buildAccountCredentialFingerprint,
   buildAcpPoolKey,
+  resolveEffectiveProxyUrl,
   type AcpClientPoolOptions,
   type AcpPoolKeyOptions,
   type AcpPromptOptions,
@@ -101,6 +106,8 @@ export class AcpClientPool {
       effectiveMode: options.effectiveMode,
       accountId: options.account.id,
       cwd: options.cwd,
+      effectiveProxyUrl: resolveEffectiveProxyUrl(options.account, options.config),
+      credentialFingerprint: buildAccountCredentialFingerprint(options.account),
     };
     this.entries.set(key, entry);
     return entry;
@@ -127,6 +134,45 @@ export class AcpClientPool {
       if (entry.accountId !== accountId) continue;
       closed++;
       this.entries.delete(key);
+      try {
+        entry.connection.close();
+      } catch (err) {
+        void err;
+      }
+    }
+    return closed;
+  }
+
+  /**
+   * 热同步配置/账号后对账驱逐旧常驻连接：
+   * - transport=cli 时关闭并移除全部空闲连接；
+   * - 否则驱逐已删除/停用/TOS 隔离/需重登/代理变更/凭据指纹变化的连接；
+   * - 当前存在活跃回合的连接跳过，避免硬打断正在回复的流。
+   */
+  reconcile(config: AgyRuntimeConfig, accounts: readonly AgyAccount[]): number {
+    const accountById = new Map(accounts.map((account) => [account.id, account]));
+    let closed = 0;
+    for (const [key, entry] of Array.from(this.entries.entries())) {
+      if (entry.connection.hasActiveRuns()) continue;
+      let shouldEvict = false;
+      if (config.transport === "cli") {
+        shouldEvict = true;
+      } else {
+        const account = accountById.get(entry.accountId);
+        if (
+          !account ||
+          !account.enabled ||
+          account.tosIsolated ||
+          account.authRequired ||
+          resolveEffectiveProxyUrl(account, config) !== entry.effectiveProxyUrl ||
+          buildAccountCredentialFingerprint(account) !== entry.credentialFingerprint
+        ) {
+          shouldEvict = true;
+        }
+      }
+      if (!shouldEvict) continue;
+      this.entries.delete(key);
+      closed++;
       try {
         entry.connection.close();
       } catch (err) {

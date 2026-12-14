@@ -26,6 +26,7 @@ import {
   persistToolUseBinding,
   safeRecordFailure,
   safeRecordSuccess,
+  syncRuntimeFromDisk,
   type AgyApi,
   type AntigravityRuntime,
 } from "./provider-runtime";
@@ -110,6 +111,7 @@ export async function handleNewTurn(
   writer: SegmentWriter,
   options?: SimpleStreamOptions,
 ): Promise<void> {
+  syncRuntimeFromDisk(runtime);
   const piSessionId = runtime.piSessionId || options?.sessionId || "default";
   // 用户插话（steering）等场景下先中止同会话遗留旧 run，避免孤儿回合卡等待并误杀池化连接
   runtime.replayStore.abortRunsBySession(piSessionId);

@@ -4,14 +4,18 @@
  * - usage 归一化（totalTokens 严格等于四项之和）、工具参数构造、会话绑定持久化辅助
  */
 
+import * as fs from "node:fs";
+import * as path from "node:path";
 import {
   calculateCost,
   type Model,
   type Usage,
 } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { listAccounts } from "./account-store";
 import { recordAccountFailure, recordAccountSuccess } from "./account-selection";
-import { sanitizeArg } from "./config";
+import { loadConfig, sanitizeArg } from "./config";
+import { loadCachedCatalog } from "./model-catalog";
 import { getSessionBinding, saveSessionBinding } from "./session-store";
 import type {
   AgyFailureClassification,
@@ -244,6 +248,49 @@ export function persistToolUseBinding(
     conv,
     existing?.lastSyncedMsgCount ?? 0,
   );
+}
+
+/**
+ * 磁盘配置、模型目录与账号池热同步：
+ * 在回合开始 / /agy 命令 / 状态栏刷新 / fs.watch 防抖时轻量读取磁盘，
+ * 让 GUI 修改无需重启即时生效。
+ * config.json 不存在（ENOENT）时回退默认配置；文件损坏/占用时保持当前内存态。
+ */
+export function syncRuntimeFromDisk(runtime: AntigravityRuntime): void {
+  try {
+    const configPath = path.join(runtime.dataDir, "config.json");
+    try {
+      // 先确认可读且 JSON 合法，避免瞬时损坏把内存配置重置为默认值
+      JSON.parse(fs.readFileSync(configPath, "utf8"));
+      runtime.config = loadConfig(runtime.dataDir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        runtime.config = loadConfig(runtime.dataDir);
+      }
+    }
+  } catch (err) {
+    void err;
+  }
+  try {
+    const diskCatalog = loadCachedCatalog(runtime.dataDir);
+    if (diskCatalog) {
+      const newer = diskCatalog.fetchedAt > runtime.catalog.fetchedAt;
+      const upgradeFromFallback =
+        runtime.catalog.source === "fallback" && diskCatalog.source !== "fallback";
+      if (newer || upgradeFromFallback) {
+        runtime.catalog = diskCatalog;
+        runtime.reregisterProvider?.();
+      }
+    }
+  } catch (err) {
+    void err;
+  }
+  try {
+    const accounts = listAccounts(runtime.dataDir);
+    runtime.acpPool.reconcile(runtime.config, accounts);
+  } catch (err) {
+    void err;
+  }
 }
 
 // 类型占位导出，保持模块导入兼容

@@ -6,6 +6,8 @@
  * - 注册 /agy 命令族
  */
 
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { JsonObject, JsonValue } from "@earendil-works/pi-ai";
@@ -32,14 +34,67 @@ import {
   resolvePiSafetyModeFromContext,
   type AntigravityRuntime,
 } from "./provider";
+import { syncRuntimeFromDisk } from "./provider-runtime";
 import { registerAgyCommands } from "./commands";
 
 const AGY_TOOL_NAME = "agy_tool";
 const AGY_PROVIDER_ID = "antigravity";
 const AGY_PLACEHOLDER_API_KEY = "agy-cli-local";
+const WATCH_DEBOUNCE_MS = 150;
+const WATCHED_DATA_FILES = new Set(["config.json", "model-catalog.json", "accounts.json"]);
+
+export interface RuntimeDataDirWatcher {
+  close(): void;
+}
+
+/** 对 dataDir 挂载轻量 fs.watch：相关 JSON 写入后 150ms 防抖执行磁盘热同步 */
+export function startRuntimeDataDirWatcher(
+  runtime: AntigravityRuntime,
+): RuntimeDataDirWatcher | null {
+  let timer: NodeJS.Timeout | null = null;
+  let closed = false;
+  let watcher: fs.FSWatcher;
+  const scheduleSync = (): void => {
+    if (closed) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      if (!closed) syncRuntimeFromDisk(runtime);
+    }, WATCH_DEBOUNCE_MS);
+    timer.unref?.();
+  };
+  try {
+    watcher = fs.watch(runtime.dataDir, { persistent: false }, (_eventType, filename) => {
+      const name = filename ? path.basename(String(filename)) : "";
+      if (name && !WATCHED_DATA_FILES.has(name)) return;
+      scheduleSync();
+    });
+  } catch (err) {
+    void err;
+    return null;
+  }
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    try {
+      watcher.close();
+    } catch (err) {
+      void err;
+    }
+  };
+  watcher.on("error", () => {
+    close();
+  });
+  return { close };
+}
 
 export function updateStatusBar(ctx: ExtensionContext, runtime: AntigravityRuntime): void {
   try {
+    syncRuntimeFromDisk(runtime);
     if (ctx.model?.provider !== AGY_PROVIDER_ID) {
       ctx.ui.setStatus("antigravity", undefined);
       return;
@@ -124,6 +179,13 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   registerProvider();
   runtime.reregisterProvider = registerProvider;
   runtime.syncStatusUi = (ctx) => updateStatusBar(ctx, runtime);
+
+  let dataDirWatcher: RuntimeDataDirWatcher | null = null;
+  const ensureDataDirWatcher = (): void => {
+    if (dataDirWatcher) return;
+    dataDirWatcher = startRuntimeDataDirWatcher(runtime);
+  };
+  ensureDataDirWatcher();
 
   pi.registerTool({
     name: AGY_TOOL_NAME,
@@ -218,6 +280,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   });
 
   pi.on("session_start", (_event, ctx) => {
+    ensureDataDirWatcher();
     syncContextState(ctx, runtime);
     updateStatusBar(ctx, runtime);
     // 后台静默刷新过期模型目录（绝不阻塞启动）
@@ -270,6 +333,10 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   });
 
   pi.on("session_shutdown", () => {
+    if (dataDirWatcher) {
+      dataDirWatcher.close();
+      dataDirWatcher = null;
+    }
     try {
       runtime.acpPool.closeAll();
     } catch (err) {

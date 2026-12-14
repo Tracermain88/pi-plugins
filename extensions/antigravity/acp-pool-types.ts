@@ -52,6 +52,10 @@ export interface PoolEntry {
   effectiveMode: AgyEffectivePermissionMode;
   accountId: string;
   cwd: string;
+  /** 创建该连接时实际生效的代理地址（账号代理优先，其次全局配置） */
+  effectiveProxyUrl: string;
+  /** 创建该连接时的账号凭据指纹（登录态/邮箱/隔离目录变化即触发驱逐） */
+  credentialFingerprint: string;
 }
 
 export type AcpPoolKeyOptions = Pick<
@@ -59,13 +63,42 @@ export type AcpPoolKeyOptions = Pick<
   "account" | "config" | "cwd" | "effectiveMode" | "addDirs"
 >;
 
+/** 解析连接实际生效代理：账号级代理优先于全局配置 */
+export function resolveEffectiveProxyUrl(
+  account: Pick<AgyAccount, "proxyUrl"> | undefined,
+  config: Pick<AgyRuntimeConfig, "proxyUrl"> | null | undefined,
+): string {
+  return (
+    sanitizeArg(account?.proxyUrl ?? "").trim() ||
+    sanitizeArg(config?.proxyUrl ?? "").trim()
+  );
+}
+
+/**
+ * 构造账号凭据指纹：仅纳入登录态/邮箱/隔离目录/账号代理等凭据相关字段，
+ * 不包含 updatedAt/lastUsedAt/配额与冷却，避免单次成功或配额刷新误驱逐常驻连接。
+ */
+export function buildAccountCredentialFingerprint(
+  account: Pick<
+    AgyAccount,
+    "email" | "authRequired" | "tosIsolated" | "accountDir" | "proxyUrl" | "lastLoginAt"
+  > | undefined,
+): string {
+  return [
+    sanitizeArg(account?.email ?? "").trim().toLowerCase(),
+    account?.authRequired ? "1" : "0",
+    account?.tosIsolated ? "1" : "0",
+    sanitizeArg(account?.accountDir ?? "").trim(),
+    sanitizeArg(account?.proxyUrl ?? "").trim(),
+    typeof account?.lastLoginAt === "number" ? String(account.lastLoginAt) : "",
+  ].join("|");
+}
+
 /** 构建 ACP 连接复用键：纳入账号、工作区、模式、agyBin、生效代理与排序去重后的 addDirs */
 export function buildAcpPoolKey(options: AcpPoolKeyOptions): string {
   const config = options.config as AgyRuntimeConfig | undefined;
   const agyBin = resolveAgyBin(config ? { agyBin: config.agyBin ?? "" } : null);
-  const effectiveProxyUrl =
-    sanitizeArg(options.account.proxyUrl ?? "").trim() ||
-    sanitizeArg(config?.proxyUrl ?? "").trim();
+  const effectiveProxyUrl = resolveEffectiveProxyUrl(options.account, config);
   const dirs = Array.from(
     new Set(
       (options.addDirs ?? [])

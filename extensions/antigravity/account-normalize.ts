@@ -140,6 +140,9 @@ function normalizeAccount(raw: unknown, now: number): AgyAccount | null {
     createdAt: typeof raw.createdAt === "number" ? raw.createdAt : now,
     updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : now,
     ...(typeof raw.lastUsedAt === "number" ? { lastUsedAt: raw.lastUsedAt } : {}),
+    ...(typeof raw.lastLoginAt === "number" && Number.isFinite(raw.lastLoginAt)
+      ? { lastLoginAt: raw.lastLoginAt }
+      : {}),
     ...(typeof raw.lastError === "string" ? { lastError: raw.lastError } : {}),
     ...(lastFailureKind ? { lastFailureKind } : {}),
     cooldowns,

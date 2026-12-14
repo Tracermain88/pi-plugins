@@ -70,6 +70,7 @@ const providerMod = await import(pathToFileURL(path.join(EXT_DIR, "provider.ts")
 const sessionStoreMod = await import(pathToFileURL(path.join(EXT_DIR, "session-store.ts")).href);
 const commandsMod = await import(pathToFileURL(path.join(EXT_DIR, "commands.ts")).href);
 const indexMod = await import(pathToFileURL(path.join(EXT_DIR, "index.ts")).href);
+const providerRuntimeMod = await import(pathToFileURL(path.join(EXT_DIR, "provider-runtime.ts")).href);
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -1579,7 +1580,10 @@ test("P0-2 login: 交互式粘贴授权码成功闭环、NUL/空白清理与用�
     assert.deepEqual(capturedOpts.stdio, ["pipe", "pipe", "pipe"]);
     assert.equal(capturedOpts.shell, false);
     assert.deepEqual(capturedArgs.slice(0, 2), ["acp", "--login"]);
-    assert.equal(accountsMod.getAccount(dir, account.id).authRequired, false);
+    const loggedInAccount = accountsMod.getAccount(dir, account.id);
+    assert.equal(loggedInAccount.authRequired, false);
+    assert.equal(typeof loggedInAccount.lastLoginAt, "number");
+    assert.ok(loggedInAccount.lastLoginAt > 0);
     assert.ok(childRef);
 
     // 取消路径：onPromptCode 返回 null -> killProcessTree + 友好取消提示
@@ -4181,6 +4185,377 @@ test("P2-3 mode: /agy mode 受 Pi 安全模式上限约束并在提示文案中�
   } finally {
     store.disposeAll();
     cleanupDir(dir);
+  }
+});
+
+test("P2-4 sync: syncRuntimeFromDisk 热同步 GUI 改写的 config.json 与 model-catalog.json", () => {
+  const dir = makeTempDir("agy-disk-sync-");
+  const store = new replayMod.ReplayStore({ autoSweep: false });
+  try {
+    const runtime = makeProviderRuntime(dir, store, () => {
+      throw new Error("no prompt in disk sync test");
+    });
+    assert.equal(runtime.config.transport, "acp");
+    assert.equal(runtime.config.permissionMode, "follow");
+    assert.equal(runtime.config.proxyUrl, "");
+    assert.equal(runtime.catalog.source, "fallback");
+
+    // 模拟 Pi Shell GUI 外部改写磁盘配置与模型目录
+    fs.writeFileSync(
+      path.join(dir, "config.json"),
+      JSON.stringify({
+        transport: "cli",
+        permissionMode: "plan",
+        proxyUrl: "http://127.0.0.1:7890",
+      }),
+    );
+    const diskModels = modelsMod.foldRawModels(modelsMod.FALLBACK_RAW_MODELS).slice(0, 2);
+    const diskCatalog = {
+      ...modelsMod.createModelCatalog(diskModels, "cache"),
+      fetchedAt: runtime.catalog.fetchedAt + 10_000,
+    };
+    fs.writeFileSync(
+      path.join(dir, "model-catalog.json"),
+      JSON.stringify(diskCatalog),
+    );
+    let reregisterCount = 0;
+    runtime.reregisterProvider = () => {
+      reregisterCount += 1;
+    };
+
+    providerRuntimeMod.syncRuntimeFromDisk(runtime);
+
+    assert.equal(runtime.config.transport, "cli");
+    assert.equal(runtime.config.permissionMode, "plan");
+    assert.equal(runtime.config.proxyUrl, "http://127.0.0.1:7890");
+    assert.equal(runtime.catalog.fetchedAt, diskCatalog.fetchedAt);
+    assert.equal(runtime.catalog.models.length, 2);
+    assert.equal(runtime.catalog.source, "cache");
+    assert.equal(reregisterCount, 1);
+
+    // 磁盘文件缺失时：model-catalog 保持内存态；config.json ENOENT 回退默认配置
+    fs.rmSync(path.join(dir, "model-catalog.json"));
+    fs.rmSync(path.join(dir, "config.json"));
+    providerRuntimeMod.syncRuntimeFromDisk(runtime);
+    assert.equal(runtime.config.transport, "acp");
+    assert.equal(runtime.config.permissionMode, "follow");
+    assert.equal(runtime.config.proxyUrl, "");
+    assert.equal(runtime.catalog.fetchedAt, diskCatalog.fetchedAt);
+    assert.equal(reregisterCount, 1);
+  } finally {
+    store.disposeAll();
+    cleanupDir(dir);
+  }
+});
+
+test("P1-1 sync: config.json 删除 ENOENT 回退默认配置、损坏保留内存态并联动 acpPool.reconcile", () => {
+  const dir = makeTempDir("agy-sync-enoent-");
+  const store = new replayMod.ReplayStore({ autoSweep: false });
+  try {
+    const runtime = makeProviderRuntime(dir, store, () => {
+      throw new Error("no prompt in sync enoent test");
+    });
+    const reconcileCalls: Array<{ transport: string; proxyUrl: string; accountCount: number }> = [];
+    (runtime.acpPool as any).reconcile = (config: any, accounts: any[]) => {
+      reconcileCalls.push({
+        transport: config.transport,
+        proxyUrl: config.proxyUrl,
+        accountCount: accounts.length,
+      });
+      return 0;
+    };
+    const configPath = path.join(dir, "config.json");
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        transport: "cli",
+        permissionMode: "plan",
+        proxyUrl: "http://127.0.0.1:7890",
+      }),
+    );
+    providerRuntimeMod.syncRuntimeFromDisk(runtime);
+    assert.equal(runtime.config.transport, "cli");
+    assert.equal(runtime.config.permissionMode, "plan");
+    assert.equal(runtime.config.proxyUrl, "http://127.0.0.1:7890");
+    assert.equal(reconcileCalls.length, 1);
+    assert.equal(reconcileCalls[0].transport, "cli");
+    assert.equal(reconcileCalls[0].proxyUrl, "http://127.0.0.1:7890");
+    assert.ok(reconcileCalls[0].accountCount >= 1);
+
+    // JSON 损坏/瞬时不可读时保留当前内存配置
+    fs.writeFileSync(configPath, "{broken json");
+    providerRuntimeMod.syncRuntimeFromDisk(runtime);
+    assert.equal(runtime.config.transport, "cli");
+    assert.equal(runtime.config.permissionMode, "plan");
+    assert.equal(reconcileCalls.length, 2);
+    assert.equal(reconcileCalls[1].transport, "cli");
+
+    // 外部删除 config.json（ENOENT）回退默认配置并再次对账连接池
+    fs.rmSync(configPath);
+    providerRuntimeMod.syncRuntimeFromDisk(runtime);
+    assert.equal(runtime.config.transport, "acp");
+    assert.equal(runtime.config.permissionMode, "follow");
+    assert.equal(runtime.config.proxyUrl, "");
+    assert.equal(reconcileCalls.length, 3);
+    assert.equal(reconcileCalls[2].transport, "acp");
+    assert.equal(reconcileCalls[2].proxyUrl, "");
+  } finally {
+    store.disposeAll();
+    cleanupDir(dir);
+  }
+});
+
+test("P1-1 reconcile: 切 cli/改代理/停用删除账号/重登更新 lastLoginAt 精准驱逐空闲连接且保护活跃回合", () => {
+  const oldAgyBin = process.env.AGY_BIN;
+  delete process.env.AGY_BIN;
+  const dir = makeTempDir("agy-pool-reconcile-");
+  const pool = new acpMod.AcpClientPool({
+    idleTtlMs: 600_000,
+    sweepIntervalMs: 600_000,
+  });
+  try {
+    const mkAccount = (overrides: any = {}) => ({
+      id: "acc-1",
+      alias: "账号1",
+      isPrimary: false,
+      enabled: true,
+      accountDir: "D:/data/accounts/acc-1",
+      email: "old@example.com",
+      authRequired: false,
+      tosIsolated: false,
+      createdAt: 1,
+      updatedAt: 1,
+      lastLoginAt: 100,
+      cooldowns: {},
+      ...overrides,
+    });
+    const mkConfig = (overrides: any = {}) =>
+      configMod.normalizeConfig({ agyBin: "C:/bin/agy.exe", ...overrides });
+    const seed = (account: any, config: any, cwd = "D:/ws") =>
+      (pool as any).getConnection({
+        account,
+        config,
+        dataDir: dir,
+        cwd,
+        effectiveMode: "auto",
+        addDirs: [],
+        modelId: "gemini-4-neon",
+        modelSlug: "gemini-4-neon-high",
+        prompt: "hi",
+        images: [],
+        runId: "r",
+        recorder: null,
+        replayStore: null,
+      });
+    const cfg = mkConfig();
+    const acc = mkAccount();
+    const entry = seed(acc, cfg);
+    assert.equal(entry.effectiveProxyUrl, "");
+    assert.equal(typeof entry.credentialFingerprint, "string");
+    assert.ok(entry.credentialFingerprint.length > 0);
+    assert.equal(pool.reconcile(cfg, [acc]), 0);
+    assert.equal(pool.size, 1);
+
+    // 切换 transport=cli：关闭并移除所有空闲连接
+    let closed = false;
+    const origClose = entry.connection.close.bind(entry.connection);
+    entry.connection.close = () => {
+      closed = true;
+      origClose();
+    };
+    assert.equal(pool.reconcile(mkConfig({ transport: "cli" }), [acc]), 1);
+    assert.equal(closed, true);
+    assert.equal(pool.size, 0);
+
+    // 全局代理变化
+    const cfgGlobalProxy = mkConfig({ proxyUrl: "http://127.0.0.1:7890" });
+    const entryProxy = seed(acc, cfgGlobalProxy);
+    assert.equal(entryProxy.effectiveProxyUrl, "http://127.0.0.1:7890");
+    assert.equal(
+      pool.reconcile(mkConfig({ proxyUrl: "http://127.0.0.1:7891" }), [acc]),
+      1,
+    );
+    assert.equal(pool.size, 0);
+
+    // 账号代理优先于全局代理：清除账号代理回落全局代理后驱逐
+    const accProxy = { ...acc, proxyUrl: "http://127.0.0.1:9999" };
+    const entryAccProxy = seed(accProxy, cfgGlobalProxy);
+    assert.equal(entryAccProxy.effectiveProxyUrl, "http://127.0.0.1:9999");
+    assert.equal(pool.reconcile(cfgGlobalProxy, [accProxy]), 0);
+    assert.equal(
+      pool.reconcile(cfgGlobalProxy, [{ ...acc, proxyUrl: undefined }]),
+      1,
+    );
+    assert.equal(pool.size, 0);
+
+    // 停用/删除/TOS 隔离/需重登账号驱逐，主账号保留
+    const primary = mkAccount({
+      id: "primary",
+      isPrimary: true,
+      accountDir: undefined,
+      email: undefined,
+      lastLoginAt: undefined,
+    });
+    const a1 = mkAccount({ id: "acc-1", accountDir: "D:/data/accounts/acc-1" });
+    const a2 = mkAccount({ id: "acc-2", accountDir: "D:/data/accounts/acc-2" });
+    const a3 = mkAccount({ id: "acc-3", accountDir: "D:/data/accounts/acc-3" });
+    const a4 = mkAccount({ id: "acc-4", accountDir: "D:/data/accounts/acc-4" });
+    seed(primary, cfg, "D:/ws-primary");
+    seed(a1, cfg, "D:/ws-1");
+    seed(a2, cfg, "D:/ws-2");
+    seed(a3, cfg, "D:/ws-3");
+    seed(a4, cfg, "D:/ws-4");
+    assert.equal(pool.size, 5);
+    const evicted = pool.reconcile(cfg, [
+      primary,
+      { ...a1, enabled: false },
+      { ...a3, tosIsolated: true },
+      { ...a4, authRequired: true },
+    ]);
+    assert.equal(evicted, 4);
+    assert.equal(pool.size, 1);
+
+    // 单次成功/配额刷新只改 updatedAt/lastUsedAt/lastQuota，不误驱逐常驻连接
+    assert.equal(
+      pool.reconcile(cfg, [
+        {
+          ...primary,
+          updatedAt: 999,
+          lastUsedAt: 888,
+          lastQuota: { fetchedAt: 888, buckets: [], ok: true },
+        },
+      ]),
+      0,
+    );
+    assert.equal(pool.size, 1);
+
+    // 重登更新 lastLoginAt 或换绑 email 时驱逐对应旧连接
+    pool.reconcile(cfg, []);
+    seed(acc, cfg);
+    assert.equal(pool.reconcile(cfg, [{ ...acc, lastLoginAt: 200 }]), 1);
+    assert.equal(pool.size, 0);
+    seed(acc, cfg);
+    assert.equal(pool.reconcile(cfg, [{ ...acc, email: "new@example.com" }]), 1);
+    assert.equal(pool.size, 0);
+
+    // 存在活跃回合的连接暂不硬打断，空闲后再驱逐
+    let activeClosed = false;
+    let activeRuns = true;
+    (pool as any).entries.set("active-key", {
+      key: "active-key",
+      accountId: acc.id,
+      effectiveMode: "auto",
+      cwd: "D:/ws",
+      lastUsedAt: Date.now(),
+      effectiveProxyUrl: "",
+      credentialFingerprint: "stale",
+      connection: {
+        hasActiveRuns: () => activeRuns,
+        close() {
+          activeClosed = true;
+        },
+      },
+    });
+    assert.equal(pool.reconcile(mkConfig({ transport: "cli" }), [acc]), 0);
+    assert.equal(activeClosed, false);
+    assert.equal(pool.size, 1);
+    activeRuns = false;
+    assert.equal(pool.reconcile(mkConfig({ transport: "cli" }), [acc]), 1);
+    assert.equal(activeClosed, true);
+    assert.equal(pool.size, 0);
+  } finally {
+    pool.closeAll();
+    cleanupDir(dir);
+    if (oldAgyBin === undefined) delete process.env.AGY_BIN;
+    else process.env.AGY_BIN = oldAgyBin;
+  }
+});
+
+test("P1-2 watch: fs.watch 防抖热同步 model-catalog.json 触发重新注册且 session_shutdown 彻底清理", async () => {
+  const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const base = makeTempDir("agy-watch-sync-");
+  const dir = path.join(base, "antigravity");
+  fs.mkdirSync(dir, { recursive: true });
+  process.env.PI_CODING_AGENT_DIR = base;
+  const handlers = new Map<string, Array<(event: any, ctx: any) => void>>();
+  const registeredProviders: any[] = [];
+  let shutdownCalled = false;
+  try {
+    const initialModels = modelsMod.foldRawModels(modelsMod.FALLBACK_RAW_MODELS).slice(0, 1);
+    const initialCatalog = {
+      ...modelsMod.createModelCatalog(initialModels, "cache"),
+      fetchedAt: 10_000,
+    };
+    fs.writeFileSync(path.join(dir, "model-catalog.json"), JSON.stringify(initialCatalog));
+    const pi: any = {
+      registerProvider(_id: string, config: any) {
+        registeredProviders.push(config);
+      },
+      registerTool() {},
+      registerCommand() {},
+      on(event: string, handler: any) {
+        const list = handlers.get(event) ?? [];
+        list.push(handler);
+        handlers.set(event, list);
+      },
+      getActiveTools: () => [],
+      setActiveTools() {},
+    };
+    await indexMod.default(pi);
+    assert.equal(registeredProviders.length, 1);
+    assert.equal(registeredProviders[0].models.length, 1);
+
+    const nextCatalog = {
+      ...modelsMod.createModelCatalog(
+        modelsMod.foldRawModels(modelsMod.FALLBACK_RAW_MODELS).slice(0, 2),
+        "cache",
+      ),
+      fetchedAt: 20_000,
+    };
+    fs.writeFileSync(path.join(dir, "model-catalog.json"), JSON.stringify(nextCatalog));
+    const firstDeadline = Date.now() + 3000;
+    while (registeredProviders.length < 2 && Date.now() < firstDeadline) {
+      await sleep(25);
+    }
+    assert.equal(registeredProviders.length, 2);
+    assert.equal(registeredProviders[1].models.length, 2);
+
+    // 防抖已挂起后立即 shutdown：清除 timer，不再触发重注册
+    const thirdCatalog = {
+      ...modelsMod.createModelCatalog(
+        modelsMod.foldRawModels(modelsMod.FALLBACK_RAW_MODELS).slice(0, 3),
+        "cache",
+      ),
+      fetchedAt: 30_000,
+    };
+    fs.writeFileSync(path.join(dir, "model-catalog.json"), JSON.stringify(thirdCatalog));
+    await sleep(40);
+    for (const handler of handlers.get("session_shutdown") ?? []) {
+      handler({}, {});
+      shutdownCalled = true;
+    }
+    await sleep(300);
+    assert.equal(registeredProviders.length, 2);
+
+    // shutdown 后继续写入也不再触发任何同步
+    const fourthCatalog = {
+      ...modelsMod.createModelCatalog(
+        modelsMod.foldRawModels(modelsMod.FALLBACK_RAW_MODELS).slice(0, 4),
+        "cache",
+      ),
+      fetchedAt: 40_000,
+    };
+    fs.writeFileSync(path.join(dir, "model-catalog.json"), JSON.stringify(fourthCatalog));
+    await sleep(300);
+    assert.equal(registeredProviders.length, 2);
+    assert.equal(shutdownCalled, true);
+  } finally {
+    if (!shutdownCalled) {
+      for (const handler of handlers.get("session_shutdown") ?? []) handler({}, {});
+    }
+    if (oldAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = oldAgentDir;
+    cleanupDir(base);
   }
 });
 

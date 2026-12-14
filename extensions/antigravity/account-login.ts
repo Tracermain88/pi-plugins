@@ -254,7 +254,9 @@ export function launchGuidedLogin(
               if (email) stored.email = email;
               delete stored.lastError;
               delete stored.lastFailureKind;
-              stored.updatedAt = Date.now();
+              const now = Date.now();
+              stored.lastLoginAt = now;
+              stored.updatedAt = now;
             });
             refreshAgyUpdateCheckTimestamp(dirs.homeDir);
           } catch (err) {
