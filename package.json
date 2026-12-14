@@ -1,6 +1,7 @@
 {
   "name": "pi-plugins",
   "version": "0.1.0",
+  "type": "module",
   "description": "个人 Pi (pi-coding-agent) 原生扩展、Skills 与快捷指令模板仓库",
   "license": "MIT",
   "keywords": [

@@ -1,0 +1,79 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": ["node"],
+    "typeRoots": ["D:/aiwork/piwork/pi-shell/node_modules/@types"],
+    "baseUrl": ".",
+    "paths": {
+      "@earendil-works/pi-coding-agent": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts"
+      ],
+      "@earendil-works/pi-ai": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/index.d.ts"
+      ],
+      "@earendil-works/pi-ai/*": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/*"
+      ],
+      "@earendil-works/pi-agent-core": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-agent-core/dist/index.d.ts"
+      ],
+      "@earendil-works/pi-schema": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-schema/dist/index.d.ts"
+      ],
+      "@earendil-works/pi-tui": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-tui/dist/index.d.ts"
+      ],
+      "@earendil-works/pi-mcp": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-mcp/dist/index.d.ts"
+      ],
+      "@earendil-works/pi-codemode": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-codemode/dist/index.d.ts"
+      ],
+      "@earendil-works/pi-telemetry": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-telemetry/dist/index.d.ts"
+      ],
+      "@earendil-works/pi-*": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-*/dist/index.d.ts"
+      ],
+      "typebox": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/typebox/build/index.d.mts"
+      ],
+      "typebox/compile": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/typebox/build/compile/index.d.mts"
+      ],
+      "typebox/error": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/typebox/build/error/index.d.mts"
+      ],
+      "typebox/format": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/typebox/build/format/index.d.mts"
+      ],
+      "typebox/guard": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/typebox/build/guard/index.d.mts"
+      ],
+      "typebox/schema": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/typebox/build/schema/index.d.mts"
+      ],
+      "typebox/system": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/typebox/build/system/index.d.mts"
+      ],
+      "typebox/type": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/typebox/build/type/index.d.mts"
+      ],
+      "typebox/value": [
+        "D:/aiwork/dev-env/npm-global/node_modules/@earendil-works/pi-coding-agent/node_modules/typebox/build/value/index.d.mts"
+      ]
+    }
+  },
+  "include": ["extensions/**/*.ts", "tests/**/*.ts"]
+}
