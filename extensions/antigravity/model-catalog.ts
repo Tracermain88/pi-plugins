@@ -5,6 +5,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
 import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import { sanitizeArg, writeJsonAtomic } from "./config";
 import type {
@@ -387,6 +388,38 @@ export function createModelCatalog(
   };
 }
 
+/**
+ * 将折叠模型的真实 supportedEfforts 映射为 Pi ThinkingLevelMap：
+ * - 有思考档位时：精确开放 supportedEfforts 中的档位（如 Neon/Hydrogen 含 xhigh），
+ *   并将不支持的档位（off/minimal 及未开放的 xhigh/max）显式置为 null；
+ * - 无思考档位时（如 Orchestrator 固定编排模型）：仅保留默认 high 单档，避免假档位或误导性 off。
+ */
+export function buildPiThinkingLevelMap(
+  supportedEfforts: readonly AgyEffort[],
+): ThinkingLevelMap {
+  const supported = new Set(supportedEfforts);
+  if (supported.size === 0) {
+    return {
+      off: null,
+      minimal: null,
+      low: null,
+      medium: null,
+      high: "high",
+      xhigh: null,
+      max: null,
+    };
+  }
+  return {
+    off: null,
+    minimal: null,
+    low: supported.has("low") ? "low" : null,
+    medium: supported.has("medium") ? "medium" : null,
+    high: supported.has("high") ? "high" : null,
+    xhigh: supported.has("xhigh") ? "xhigh" : null,
+    max: supported.has("max") ? "max" : null,
+  };
+}
+
 /** 转换为 Pi registerProvider 所需的 models 数组（订阅额度，成本归零） */
 export function toPiModelDefinitions(
   foldedModels: readonly AgyFoldedModel[],
@@ -395,6 +428,7 @@ export function toPiModelDefinitions(
     id: model.id,
     name: model.name,
     reasoning: true,
+    thinkingLevelMap: buildPiThinkingLevelMap(model.supportedEfforts),
     input: ["text", "image"] as ("text" | "image")[],
     cost: {
       input: 0,

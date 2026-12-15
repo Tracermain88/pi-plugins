@@ -290,7 +290,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     if (stale) {
       void refreshAntigravityCatalog(runtime, { allowNetwork: true, force: true })
         .then(() => {
-          // 静默更新运行时目录，不打断当前会话
+          // 静默同步刷新后的模型与真实思考档位映射，不打断当前会话
+          runtime.reregisterProvider?.();
         })
         .catch(() => {
           // 网络不可用时保留缓存/兜底目录

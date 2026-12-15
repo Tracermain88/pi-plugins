@@ -4559,6 +4559,98 @@ test("P1-2 watch: fs.watch 防抖热同步 model-catalog.json 触发重新注册
   }
 });
 
+test("models: thinkingLevelMap 与 Pi getSupportedThinkingLevels / clampThinkingLevel 精确对齐", async () => {
+  const piAi = await import("@earendil-works/pi-ai");
+  const folded = modelsMod.foldRawModels(modelsMod.FALLBACK_RAW_MODELS);
+  const piDefs = modelsMod.toPiModelDefinitions(folded);
+  const byId = new Map<string, any>(piDefs.map((item: any) => [item.id, item]));
+
+  const levelsOf = (id: string) => {
+    const def = byId.get(id);
+    assert.ok(def, `缺少模型定义: ${id}`);
+    return piAi.getSupportedThinkingLevels(def as any);
+  };
+
+  // Neon / Hydrogen 开放 low / medium / high / xhigh，绝不含虚假 off / minimal / max
+  assert.deepEqual(levelsOf("gemini-4-neon"), ["low", "medium", "high", "xhigh"]);
+  assert.deepEqual(levelsOf("gemini-4-hydrogen"), ["low", "medium", "high", "xhigh"]);
+
+  // Carbon / Claude 开放 low / medium / high，绝不开放不支持的 xhigh
+  assert.deepEqual(levelsOf("gemini-4-carbon"), ["low", "medium", "high"]);
+  assert.deepEqual(levelsOf("claude-opus-5-5"), ["low", "medium", "high"]);
+  assert.deepEqual(levelsOf("claude-sonnet-5-5"), ["low", "medium", "high"]);
+
+  // Orchestrator 固定编排模型仅开放 high 单档，避免假档位或误导性 off
+  assert.deepEqual(levelsOf("gemini-pro-orchestrator-neon"), ["high"]);
+  assert.deepEqual(levelsOf("gemini-pro-orchestrator"), ["high"]);
+  assert.deepEqual(levelsOf("gemini-pro-orchestrator-argon"), ["high"]);
+
+  // 跨模型切档对齐（clampThinkingLevel）
+  assert.equal(piAi.clampThinkingLevel(byId.get("gemini-4-neon"), "max"), "xhigh");
+  assert.equal(piAi.clampThinkingLevel(byId.get("gemini-4-neon"), "off"), "low");
+  assert.equal(piAi.clampThinkingLevel(byId.get("gemini-4-carbon"), "xhigh"), "high");
+  assert.equal(piAi.clampThinkingLevel(byId.get("gemini-pro-orchestrator-neon"), "low"), "high");
+
+  // 未来若上游新增 -max slug，自动动态识别开放 max
+  const withMax = modelsMod.toPiModelDefinitions(
+    modelsMod.foldRawModels([
+      ...modelsMod.FALLBACK_RAW_MODELS,
+      { slug: "gemini-4-neon-max", name: "Gemini 4 Neon (Max)" },
+    ]),
+  );
+  const neonMax = withMax.find((item: any) => item.id === "gemini-4-neon");
+  assert.deepEqual(piAi.getSupportedThinkingLevels(neonMax), [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+  ]);
+});
+
+test("thought parsing: ACP agent_thought_chunk 数组/嵌套块与 CLI thought_delta 均可正确提取思考流", () => {
+  const mapper = new acpMod.AcpUpdateMapper();
+  assert.deepEqual(
+    mapper.handleUpdate({
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "第一段思考" },
+    }),
+    [{ type: "thinking_delta", text: "第一段思考" }],
+  );
+  assert.deepEqual(
+    mapper.handleUpdate({
+      sessionUpdate: "agent_thought_chunk",
+      content: [
+        { type: "text", text: "第二段" },
+        { type: "content", content: { text: "第三段" } },
+      ],
+    }),
+    [{ type: "thinking_delta", text: "第二段\n第三段" }],
+  );
+  assert.deepEqual(
+    mapper.handleUpdate({
+      sessionUpdate: "agent_message_chunk",
+      content: [{ type: "text", text: "最终回答" }],
+    }),
+    [{ type: "text_delta", text: "最终回答" }],
+  );
+
+  const cliEvents: any[] = [];
+  const parser = new cliMod.CliNdjsonParser((ev: any) => cliEvents.push(ev));
+  parser.feedObject({
+    event: "step_update",
+    step_update: { step_index: 1, step_type: "agent_response", thinking_delta: "A" },
+  });
+  parser.feedObject({
+    event: "step_update",
+    step_update: { step_index: 1, step_type: "agent_response", thought_delta: "B" },
+  });
+  assert.deepEqual(
+    cliEvents.filter((ev) => ev.type === "thinking_delta").map((ev) => ev.text),
+    ["A", "B"],
+  );
+});
+
 test("P2-1 architecture: antigravity 下每个 .ts 严格 ≤450 行、统一 LF 且无乱码注释", () => {
   const files = fs
     .readdirSync(EXT_DIR)

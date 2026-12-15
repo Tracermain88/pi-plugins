@@ -402,23 +402,11 @@ export class AcpUpdateMapper {
       return [];
     }
     if (kind === "agent_thought_chunk") {
-      const content = update.content;
-      const text =
-        typeof content === "string"
-          ? content
-          : isRecord(content) && typeof content.text === "string"
-            ? content.text
-            : "";
+      const text = extractContentText(update.content) ?? "";
       return text ? [{ type: "thinking_delta", text }] : [];
     }
     if (kind === "agent_message_chunk") {
-      const content = update.content;
-      const text =
-        typeof content === "string"
-          ? content
-          : isRecord(content) && typeof content.text === "string"
-            ? content.text
-            : "";
+      const text = extractContentText(update.content) ?? "";
       return text ? [{ type: "text_delta", text }] : [];
     }
     if (kind === "tool_call" || kind === "tool_call_update") {

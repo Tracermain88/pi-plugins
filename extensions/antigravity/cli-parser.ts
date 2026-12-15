@@ -261,8 +261,14 @@ export class CliNdjsonParser {
     }
 
     const stepType = typeof step.step_type === "string" ? step.step_type.toLowerCase() : "";
-    if (typeof step.thinking_delta === "string" && step.thinking_delta.length > 0) {
-      this.emit({ type: "thinking_delta", text: step.thinking_delta });
+    const thinkingDelta =
+      typeof step.thinking_delta === "string"
+        ? step.thinking_delta
+        : typeof step.thought_delta === "string"
+          ? step.thought_delta
+          : "";
+    if (thinkingDelta.length > 0) {
+      this.emit({ type: "thinking_delta", text: thinkingDelta });
     }
     if (typeof step.text_delta === "string" && step.text_delta.length > 0) {
       this.streamedText += step.text_delta;
