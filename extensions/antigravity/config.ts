@@ -46,7 +46,7 @@ export const DEFAULT_AGY_CONFIG: Readonly<AgyRuntimeConfig> = Object.freeze({
   timeoutMs: 600000,
   printTimeout: "2h",
   addDirs: [] as string[],
-  modelsCacheTtlMs: 300000,
+  modelsCacheTtlMs: 21_600_000,
 });
 
 /**
