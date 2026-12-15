@@ -4651,6 +4651,28 @@ test("thought parsing: ACP agent_thought_chunk 数组/嵌套块与 CLI thought_d
   );
 });
 
+test("config: resolveAgyBin 纯 PATH 扫描解析 agy 可执行文件（零 where.exe 子进程）", () => {
+  const dir = makeTempDir("agy-path-probe-");
+  const oldPath = process.env.PATH;
+  const oldBin = process.env.AGY_BIN;
+  try {
+    delete process.env.AGY_BIN;
+    const fakeBinName = process.platform === "win32" ? "agy.exe" : "agy";
+    const fakeBin = path.join(dir, fakeBinName);
+    fs.writeFileSync(fakeBin, "", "utf8");
+    process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ""}`;
+    assert.equal(configMod.resolveAgyBin({ agyBin: "" }), fakeBin);
+    const configSource = fs.readFileSync(path.join(EXT_DIR, "config.ts"), "utf8");
+    assert.equal(/\bspawnSync\s*\(/.test(configSource), false, "config.ts 不得再调用 spawnSync 拉起子进程");
+  } finally {
+    if (oldPath === undefined) delete process.env.PATH;
+    else process.env.PATH = oldPath;
+    if (oldBin === undefined) delete process.env.AGY_BIN;
+    else process.env.AGY_BIN = oldBin;
+    cleanupDir(dir);
+  }
+});
+
 test("P2-1 architecture: antigravity 下每个 .ts 严格 ≤450 行、统一 LF 且无乱码注释", () => {
   const files = fs
     .readdirSync(EXT_DIR)

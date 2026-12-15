@@ -6,7 +6,6 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { spawnSync } from "node:child_process";
 import type {
   AgyEffectivePermissionMode,
   AgyPermissionMode,
@@ -158,9 +157,30 @@ function stripWrappingQuotes(value: string): string {
   return trimmed;
 }
 
+/** 纯文件系统扫描 PATH 查找可执行文件，严禁拉起 where.exe 防止 Windows 闪黑窗 */
+function findExecutableInPath(names: readonly string[]): string | null {
+  const rawPath = process.env.PATH ?? process.env.Path ?? "";
+  if (!rawPath) return null;
+  for (const segment of rawPath.split(path.delimiter)) {
+    const dir = stripWrappingQuotes(segment);
+    if (!dir) continue;
+    for (const name of names) {
+      const full = path.join(dir, name);
+      try {
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          return full;
+        }
+      } catch {
+        // 忽略单个不可访问目录
+      }
+    }
+  }
+  return null;
+}
+
 /**
- * 解析 agy 可执行文件路径。
- * 优先级：AGY_BIN 环境变量 → config.agyBin → Windows where.exe agy →
+ * 解析 agy 可执行文件路径（纯文件系统扫描，零子进程，杜绝 Windows 弹黑窗）。
+ * 优先级：AGY_BIN 环境变量 → config.agyBin → PATH 扫描 →
  * D:\aiwork\antigravity\agy.exe → ~/.local/bin/agy(.exe) → "agy"。
  */
 export function resolveAgyBin(
@@ -172,21 +192,10 @@ export function resolveAgyBin(
   const configured = stripWrappingQuotes(config?.agyBin ?? "");
   if (configured.length > 0) return configured;
 
-  if (process.platform === "win32") {
-    // 仅使用 spawnSync 直接调用 where.exe，严禁 shell: true
-    const probe = spawnSync("where.exe", ["agy"], {
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: 3000,
-    });
-    if (!probe.error && probe.status === 0 && typeof probe.stdout === "string") {
-      const first = probe.stdout
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find((line) => line.length > 0);
-      if (first) return stripWrappingQuotes(first);
-    }
-  }
+  const pathMatch = findExecutableInPath(
+    process.platform === "win32" ? ["agy.exe", "agy.cmd", "agy"] : ["agy", "agy.exe"],
+  );
+  if (pathMatch) return pathMatch;
 
   const home = os.homedir();
   const candidates: string[] = [];
